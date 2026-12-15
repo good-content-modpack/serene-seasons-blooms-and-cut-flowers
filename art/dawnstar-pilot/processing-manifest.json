@@ -1,0 +1,37 @@
+{
+  "generator": "Codex native image generation",
+  "prompt": "Create a single standalone pixel-art game sprite of a wild flowering shrub called Dawnstar. Orthographic straight-on side view, a flat square cutout texture for a blocky voxel game, designed on a very chunky 16 by 16 pixel grid. One compact low rounded asymmetrical bush with branching dark warm brown stems emerging together from the bottom center, bursting into little fans of deep pine green, jade, and light yellow-green oval leaves. Three bold, clearly separated coral-orange five-petal star flowers with creamy pale gold centers, arranged as an uneven triangle: highest flower just to the right of center, one to the left and one lower right. Include two small rosehip pink buds. Irregular scalloped outer silhouette, a few deliberate gaps between leaves. Iconic simple clusters of chunky hard square pixels, highly readable at tiny 16x16 resolution, restrained colors, no fine detail, no gradients or outline. Fills 90 percent of square canvas with all edges intact. Completely flat solid pure electric blue #0000ff background for chroma key including between branches. No blue anywhere on the bush. Absolutely no grass, pot, dirt block, terrain, shadows, outlines, scenery, lettering, labels, gridlines, sheet, other plants, or perspective. One original plant only.",
+  "original": "originals/dawnstar_original.png",
+  "sha256": "8e97d8e7517cba426c4a209b436b287b60c57968c4e03ddc45496ab4d4e9a3d4",
+  "processing": "Crop (left, top, width, height), nearest-neighbor resize, blue chroma key (B>=175 and B>R and B>G), align transparent canvas to ground. No painted pixels. Previews enlarged with nearest neighbor.",
+  "sprites": [
+    {
+      "file": "dawnstar_16.png",
+      "crop": [
+        32,
+        28,
+        1196,
+        1196
+      ],
+      "size": [
+        16,
+        16
+      ],
+      "shift_down": 0
+    },
+    {
+      "file": "dawnstar_32.png",
+      "crop": [
+        0,
+        0,
+        1254,
+        1254
+      ],
+      "size": [
+        32,
+        32
+      ],
+      "shift_down": 2
+    }
+  ]
+}

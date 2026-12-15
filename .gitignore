@@ -1,0 +1,13 @@
+# Generation scratch files and rejected studies
+.jobs/
+.pause
+experiments/
+__pycache__/
+*.pyc
+*.part
+*.part-*
+*.tmp
+*.log
+
+# Locally assembled bundles duplicate the tracked art
+*.zip
