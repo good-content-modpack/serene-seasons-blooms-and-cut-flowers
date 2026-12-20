@@ -1,0 +1,13 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All rights reserved"
+[[mods]]
+modId="flora_fixture"
+version="0.1.0"
+displayName="Disposable Seasonal Flora Test (never distribute)"
+[[dependencies.flora_fixture]]
+modId="better_seasonal_flora"
+mandatory=true
+versionRange="[0.1.0,)"
+ordering="AFTER"
+side="SERVER"

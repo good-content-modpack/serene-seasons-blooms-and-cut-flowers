@@ -1,6 +1,12 @@
 # Better Seasonal Flora
 
-Original artwork for Better Content. **Art only:** this repository does not contain a playable mod, a resource pack, or world-generation changes.
+Forge 1.20.1 mod for Better Content, using Serene Seasons. Plants generate in Overworld patches; aquatic plants float on source water. Right-click a flowering plant with an empty main hand to take a cut flower. Cut flowers cannot be planted. Break and replant the whole plant to move it. A harvested specimen carries its harvest year with it, including while stored. Stage changes use random ticks; picking checks the current calendar on the server.
+
+## Building and adding a species
+
+Use Java 17, Python 3 and `./gradlew verifyFull stageRuntimeJar`. Add a unique slug and growth form to `art/seasonal-flora/species.tsv`, six sprites in `art/seasonal-flora/textures/<slug>/` and a matching row in `flora.tsv`. The bloom window is half-open, in northern sub-seasons from spring 0 to winter 9; rarity is the denominator of the per-chunk patch probability. Growth forms share one-block art, including tall flowers. Rebuild before starting a fresh world. No Java registration edits are needed.
+
+`./gradlew reobfFixtureJar` builds a **test-only** secondary mod under `build/reobfFixtureJar/output.jar`. Never distribute it. For an isolated dedicated-server fixture with the runtime mod and dependencies, start with `-Dflora.disposableFixture=first`, wait for `FLORA_FIXTURE_OK first`, stop cleanly, then reopen only that fixture with `-Dflora.disposableFixture=restart` and check `FLORA_FIXTURE_OK restart`. This changes the fixture's calendar and places blocks above spawn.
 
 [![All 46 species in full bloom](art/seasonal-flora/review/00-bloom-index.png)](art/seasonal-flora/review/)
 

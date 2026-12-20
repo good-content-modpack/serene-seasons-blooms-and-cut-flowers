@@ -1,0 +1,46 @@
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle' version '6.0.54'
+}
+version = '0.1.0'
+group = 'com.bettercontent'
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+minecraft { mappings channel: 'official', version: '1.20.1' }
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.minecraftforge.net' }
+    maven { url = 'https://cursemaven.com'; content { includeGroup 'curse.maven' } }
+}
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.29'
+    implementation fg.deobf('curse.maven:serene-seasons-291874:8246702')
+    implementation fg.deobf('curse.maven:glitchcore-955399:5787839')
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+}
+test { useJUnitPlatform() }
+tasks.register('verifyFull') { dependsOn 'check' }
+tasks.register('generateFlora', Exec) {
+    inputs.files('flora.tsv', 'generate.py', 'art/seasonal-flora/species.tsv')
+    inputs.dir('art/seasonal-flora/textures')
+    outputs.dir(layout.buildDirectory.dir('flora'))
+    commandLine 'python3', '-B', 'generate.py'
+}
+sourceSets.main.resources.srcDir tasks.named('generateFlora')
+jar.finalizedBy 'reobfJar'
+tasks.register('stageRuntimeJar', Copy) {
+    dependsOn 'reobfJar'
+    from layout.buildDirectory.file('reobfJar/output.jar')
+    into layout.buildDirectory.dir('libs')
+    rename { "better-seasonal-flora-${project.version}.jar" }
+}
+assemble.dependsOn 'stageRuntimeJar'
+
+// Explicit-only instrumentation: never add fixture classes to main or build/libs.
+sourceSets { nativeFixture {} }
+configurations.nativeFixtureImplementation.extendsFrom configurations.implementation
+tasks.register('fixtureJar', Jar) {
+    from sourceSets.nativeFixture.output
+    destinationDirectory = layout.buildDirectory.dir('fixture')
+    archiveClassifier = 'fixture'
+}
+reobf { fixtureJar {} }

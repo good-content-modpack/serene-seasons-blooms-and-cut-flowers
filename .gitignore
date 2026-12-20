@@ -11,3 +11,6 @@ __pycache__/
 
 # Locally assembled bundles duplicate the tracked art
 *.zip
+.gradle/
+build/
+run/
