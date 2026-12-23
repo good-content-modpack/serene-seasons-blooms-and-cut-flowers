@@ -4,7 +4,7 @@ license="All rights reserved"
 [[mods]]
 modId="better_seasonal_flora"
 version="0.1.0"
-displayName="Better Seasonal Flora"
+displayName="Seasonal Blooms & Cut Flowers"
 description='''Perennial wildflowers and cut flowers for the Serene Seasons calendar.'''
 [[dependencies.better_seasonal_flora]]
 modId="sereneseasons"

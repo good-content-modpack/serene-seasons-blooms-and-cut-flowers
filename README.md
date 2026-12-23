@@ -1,6 +1,6 @@
-# Better Seasonal Flora
+# Seasonal Blooms & Cut Flowers
 
-Forge 1.20.1 mod for Better Content, using Serene Seasons. Plants generate in Overworld patches; aquatic plants float on source water. Right-click a flowering plant with an empty main hand to take a cut flower. Cut flowers cannot be planted. Break and replant the whole plant to move it. A harvested specimen carries its harvest year with it, including while stored. Stage changes use random ticks; picking checks the current calendar on the server.
+Forge 1.20.1 mod for Good Content, using Serene Seasons. Plants generate in Overworld patches; aquatic plants float on source water. Right-click a flowering plant with an empty main hand to take a cut flower. Cut flowers cannot be planted. Break and replant the whole plant to move it. A harvested specimen carries its harvest year with it, including while stored. Stage changes use random ticks; picking checks the current calendar on the server.
 
 ## Building and adding a species
 
