@@ -6,7 +6,7 @@ modId="flora_fixture"
 version="0.1.0"
 displayName="Disposable Seasonal Flora Test (never distribute)"
 [[dependencies.flora_fixture]]
-modId="better_seasonal_flora"
+modId="seasonal_blooms"
 mandatory=true
 versionRange="[0.1.0,)"
 ordering="AFTER"

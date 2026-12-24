@@ -1,4 +1,4 @@
-package com.bettercontent.flora;
+package com.goodcontent.seasonalblooms;
 
 /** Calendar units are Serene Seasons sub-seasons: spring 0..3, summer 3..6, fall 6..9. */
 record BloomWindow(String form, int start, int end) {

@@ -1,4 +1,4 @@
-package com.bettercontent.florafixture;
+package com.goodcontent.seasonalbloomsfixture;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -77,7 +77,7 @@ public class HarvestFixture {
     private static BlockHitResult hit(BlockPos pos) {
         return new BlockHitResult(Vec3.atCenterOf(pos),Direction.UP,pos,false);
     }
-    private static ResourceLocation id(String name) { return new ResourceLocation("better_seasonal_flora", name); }
+    private static ResourceLocation id(String name) { return new ResourceLocation("seasonal_blooms", name); }
     private static void require(boolean value, String step) {
         if (!value) throw new AssertionError("FLORA_FIXTURE_FAILED: " + step);
     }

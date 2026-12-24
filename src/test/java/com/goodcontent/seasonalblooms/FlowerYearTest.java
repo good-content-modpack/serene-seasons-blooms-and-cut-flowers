@@ -1,4 +1,4 @@
-package com.bettercontent.flora;
+package com.goodcontent.seasonalblooms;
 
 import com.google.gson.JsonParser;
 import net.minecraft.nbt.CompoundTag;

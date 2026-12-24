@@ -3,7 +3,7 @@ plugins {
     id 'net.minecraftforge.gradle' version '6.0.54'
 }
 version = '0.1.0'
-group = 'com.bettercontent'
+group = 'com.goodcontent'
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 minecraft { mappings channel: 'official', version: '1.20.1' }
 repositories {
@@ -31,7 +31,7 @@ tasks.register('stageRuntimeJar', Copy) {
     dependsOn 'reobfJar'
     from layout.buildDirectory.file('reobfJar/output.jar')
     into layout.buildDirectory.dir('libs')
-    rename { "better-seasonal-flora-${project.version}.jar" }
+    rename { "serene-seasons-blooms-and-cut-flowers-${project.version}.jar" }
 }
 assemble.dependsOn 'stageRuntimeJar'
 

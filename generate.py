@@ -7,7 +7,7 @@ from pathlib import Path
 
 ART = Path('art/seasonal-flora')
 OUT = Path('build/flora')
-MOD = 'better_seasonal_flora'
+MOD = 'seasonal_blooms'
 HABITATS = {
     'meadow': 'plains sunflower_plains meadow flower_forest midgard:clearing midgard:steppe',
     'wood': 'birch_forest forest dark_forest midgard:maple_forest midgard:autumnal_maple_forest midgard:aspen_forest midgard:autumnal_aspen_forest',

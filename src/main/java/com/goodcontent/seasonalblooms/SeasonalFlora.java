@@ -1,4 +1,4 @@
-package com.bettercontent.flora;
+package com.goodcontent.seasonalblooms;
 
 import com.google.gson.JsonParser;
 import java.io.InputStreamReader;
@@ -32,7 +32,7 @@ import net.minecraftforge.registries.RegistryObject;
 
 @Mod(SeasonalFlora.ID)
 public final class SeasonalFlora {
-    static final String ID = "better_seasonal_flora";
+    static final String ID = "seasonal_blooms";
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, ID);
     private static final DeferredRegister<BlockEntityType<?>> ENTITIES = DeferredRegister.create(ForgeRegistries.BLOCK_ENTITY_TYPES, ID);

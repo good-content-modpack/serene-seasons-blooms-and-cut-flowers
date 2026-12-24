@@ -1,4 +1,4 @@
-package com.bettercontent.flora;
+package com.goodcontent.seasonalblooms;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -13,7 +13,7 @@ final class FlowerYear extends SavedData {
 
     static FlowerYear get(ServerLevel level) {
         return level.getServer().overworld().getDataStorage().computeIfAbsent(FlowerYear::load,
-                FlowerYear::new, "better_seasonal_flora_year");
+                FlowerYear::new, "seasonal_blooms_year");
     }
 
     void update(ServerLevel level) {
