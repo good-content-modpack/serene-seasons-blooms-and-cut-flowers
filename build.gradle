@@ -22,7 +22,8 @@ tasks.register('verifyFull') { dependsOn 'check' }
 tasks.register('generateFlora', Exec) {
     inputs.files('flora.tsv', 'generate.py', 'art/seasonal-flora/species.tsv')
     inputs.dir('art/seasonal-flora/textures')
-    outputs.dir(layout.buildDirectory.dir('flora'))
+    // generate.py owns this fixed project-relative output even when buildDirectory is relocated.
+    outputs.dir(layout.projectDirectory.dir('build/flora'))
     commandLine 'python3', '-B', 'generate.py'
 }
 sourceSets.main.resources.srcDir tasks.named('generateFlora')

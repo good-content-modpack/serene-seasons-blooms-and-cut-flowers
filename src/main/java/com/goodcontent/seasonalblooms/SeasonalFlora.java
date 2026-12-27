@@ -41,7 +41,7 @@ public final class SeasonalFlora {
     static final RegistryObject<BlockEntityType<Plant.Harvest>> HARVEST = ENTITIES.register("harvest", () ->
             BlockEntityType.Builder.of(Plant.Harvest::new, PICKED.stream().map(Supplier::get).toArray(Block[]::new)).build(null));
     // Workers may read this snapshot but never access SavedData or the Serene Seasons provider.
-    private static volatile double generationPhase;
+    private static volatile double generationPhase = FlowerYear.UNAVAILABLE;
 
     public SeasonalFlora(FMLJavaModLoadingContext context) throws java.io.IOException {
         var bus = context.getModEventBus();
@@ -61,6 +61,7 @@ public final class SeasonalFlora {
         bus.addListener(this::tab);
         MinecraftForge.EVENT_BUS.addListener(this::tick);
         MinecraftForge.EVENT_BUS.addListener(this::load);
+        MinecraftForge.EVENT_BUS.addListener(this::unload);
     }
 
     private static void register(String name, BloomWindow window) {
@@ -87,6 +88,11 @@ public final class SeasonalFlora {
         if (event.getLevel() instanceof ServerLevel level && level.dimension() == Level.OVERWORLD) sync(level);
     }
 
+    private void unload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level && level.dimension() == Level.OVERWORLD)
+            generationPhase = FlowerYear.UNAVAILABLE;
+    }
+
     private static void sync(ServerLevel level) {
         var clock = FlowerYear.get(level);
         clock.update(level);
@@ -100,7 +106,7 @@ public final class SeasonalFlora {
             if (world.getLevel().dimension() != Level.OVERWORLD) return false;
             var rng = ctx.random();
             var block = ctx.config().toPlace().getState(rng, ctx.origin()).getBlock();
-            if (!(block instanceof Plant plant)) return false;
+            if (!(block instanceof Plant plant) || plant instanceof Plant.Picked) return false;
             var state = plant.at(generationPhase, false);
             int placed = 0;
             for (int i = 0; i < 8; i++) {

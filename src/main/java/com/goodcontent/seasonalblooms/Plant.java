@@ -79,6 +79,7 @@ class Plant extends BushBlock {
     }
     @Override public void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource rng) {
         var clock = FlowerYear.get(level);
+        if (!clock.available()) return;
         boolean spent = lastPick(level, pos, clock) >= clock.year();
         Plant owner = spent ? this : unpicked();
         BlockState next = owner.at(clock.phase(), spent);
@@ -91,9 +92,17 @@ class Plant extends BushBlock {
                                            InteractionHand hand, BlockHitResult hit) {
         if (!player.getItemInHand(hand).isEmpty() || !player.mayBuild() || hand != InteractionHand.MAIN_HAND
                 || level.dimension() != Level.OVERWORLD) return InteractionResult.PASS;
-        if (!(level instanceof ServerLevel server)) return InteractionResult.SUCCESS;
+        if (!(level instanceof ServerLevel server)) {
+            // Serene Seasons supplies the synced client phase. There is no client-side
+            // flower-year ledger, so a picked specimen never consumes a predicted click.
+            return !(this instanceof Picked) && window.canPick(FlowerYear.livePhase(level), 0, -1)
+                    ? InteractionResult.SUCCESS : InteractionResult.PASS;
+        }
         var clock = FlowerYear.get(server);
-        if (!window.canPick(clock.phase(), clock.year(), lastPick(server, pos, clock))) return InteractionResult.PASS;
+        if (!clock.available() || !window.canPick(clock.phase(), clock.year(), lastPick(server, pos, clock))) return InteractionResult.PASS;
+        // A previous year's picked block may not have received its next random tick yet.
+        // With an offhand item, leave that use alone until the server restores the normal block.
+        if (this instanceof Picked && !player.getOffhandItem().isEmpty()) return InteractionResult.PASS;
         // Consume the harvest on the server before granting the non-plantable item.
         var next = unpicked().picked.get().at(clock.phase(), true);
         // An unloaded specimen can still be in last year's identical picked state.
@@ -124,13 +133,20 @@ class Plant extends BushBlock {
             this.normal = normal;
         }
         @Override Plant unpicked() { return normal.get(); }
+        @Override public ItemStack getCloneItemStack(BlockGetter level, BlockPos pos, BlockState state) {
+            return new ItemStack(unpicked());
+        }
         @Override public BlockEntity newBlockEntity(BlockPos pos, BlockState state) { return new Harvest(pos, state); }
         @Override public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
             if (level instanceof ServerLevel server && level.getBlockEntity(pos) instanceof Harvest data)
                 data.stamp(FlowerYear.get(server).year());
         }
         @Override long lastPick(ServerLevel level, BlockPos pos, FlowerYear clock) {
-            return level.getBlockEntity(pos) instanceof Harvest h && h.year >= 0 ? h.year : clock.year();
+            if (!(level.getBlockEntity(pos) instanceof Harvest h)) return clock.year();
+            // Old and command-placed picked states may not yet own an epoch. Stamp
+            // exactly once so they can regrow on the next real annual rollover.
+            if (h.year < 0 && clock.available()) h.stamp(clock.year());
+            return h.year < 0 ? clock.year() : h.year;
         }
     }
 

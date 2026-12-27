@@ -7,6 +7,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.InteractionResult;
+import com.mojang.authlib.GameProfile;
+import java.util.UUID;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -38,11 +42,10 @@ public class HarvestFixture {
         tick++;
         var pos = level.getSharedSpawnPos().atY(280);
         boolean first = mode.equals("first");
-        if (tick == 5 || tick == 9 || tick == 11 || tick == 13) {
-            if (first && tick != 5) return;
+        if (first ? tick == 1 || tick == 3 || tick == 5 : tick == 9 || tick == 11 || tick == 13) {
             var clock = SeasonHandler.getSeasonSavedData(level);
             int duration = SeasonHelper.getSeasonState(level).getSubSeasonDuration();
-            clock.seasonCycleTicks = (tick == 9 ? 11 : tick == 11 ? 0 : 4) * duration;
+            clock.seasonCycleTicks = (tick == 1 || tick == 9 ? 11 : tick == 3 || tick == 11 ? 0 : 4) * duration;
             clock.setDirty();
         }
         if (tick != 7 && (first || tick != 14)) return;
@@ -53,6 +56,7 @@ public class HarvestFixture {
         player.getInventory().clearContent();
         var hand = InteractionHand.MAIN_HAND;
         var plant = pos.east();
+        var unstamped = pos.south();
         if (first) {
             level.setBlockAndUpdate(pos.below(), Blocks.DIRT.defaultBlockState());
             level.setBlockAndUpdate(plant.below(), Blocks.DIRT.defaultBlockState());
@@ -60,18 +64,38 @@ public class HarvestFixture {
             level.getBlockState(pos).randomTick(level,pos,level.random);
             level.getBlockState(pos).use(level,player,hand,hit(pos));
             require(level.getBlockState(pos).is(picked) && player.getInventory().countItem(cut) == 1 && !(cut instanceof BlockItem), "cut");
+            var second = FakePlayerFactory.get(level, new GameProfile(UUID.randomUUID(), "second-cut-fixture"));
+            level.getBlockState(pos).use(level,second,hand,hit(pos));
+            require(second.getInventory().countItem(cut)==0 && level.getBlockState(pos).is(picked), "same plant locks for a different player");
             player.getInventory().clearContent();
             var drops = Block.getDrops(level.getBlockState(pos), level, pos, level.getBlockEntity(pos));
-            require(drops.size() == 1 && drops.get(0).is(normal.asItem()) && drops.get(0).hasTag(), "stamped drop");
+            require(drops.size() == 1 && drops.get(0).is(normal.asItem()) && drops.get(0).hasTag()
+                    && drops.get(0).getTag().getLong("LastFlowerYear") > 0, "nonzero persisted harvest stamp");
             level.removeBlock(pos, false);
             var stack = drops.get(0);
             player.setItemInHand(hand,stack);
             ((BlockItem)stack.getItem()).place(new BlockPlaceContext(player,hand,stack,hit(plant.below())));
             player.setItemInHand(hand,ItemStack.EMPTY);
+            level.setBlockAndUpdate(unstamped.below(), Blocks.DIRT.defaultBlockState());
+            level.setBlockAndUpdate(unstamped, picked.defaultBlockState()); // no item placement stamp
+            level.getBlockState(unstamped).randomTick(level,unstamped,level.random);
+            require(level.getBlockEntity(unstamped).saveWithoutMetadata().getLong("LastFlowerYear") > 0,
+                    "legacy picked specimen receives one nonzero recovery stamp");
         }
-        require(level.getBlockState(plant).is(picked) && level.getBlockEntity(plant) != null, "picked state");
-        level.getBlockState(plant).use(level,player,hand,hit(plant));
-        require(player.getInventory().countItem(cut) == (tick == 14 ? 1 : 0), "annual lock");
+        for (var specimen : new BlockPos[]{plant, unstamped}) {
+            if (tick == 7) {
+                require(level.getBlockState(specimen).is(picked) && level.getBlockEntity(specimen) != null, "picked state before rollover");
+                player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.WATER_BUCKET));
+                require(level.getBlockState(specimen).use(level,player,hand,hit(specimen)) == InteractionResult.PASS,
+                        "spent bloom must leave offhand use available");
+                player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            } else {
+                level.getBlockState(specimen).randomTick(level,specimen,level.random);
+                require(level.getBlockState(specimen).is(normal), "native annual regrowth reopens each paid specimen");
+                require(level.getBlockState(specimen).use(level,player,hand,hit(specimen)).consumesAction(), "new-year cut");
+            }
+        }
+        require(player.getInventory().countItem(cut) == (tick == 14 ? 2 : 0), "annual lock");
         if (first || tick == 14) System.out.println("FLORA_FIXTURE_OK " + mode);
     }
     private static BlockHitResult hit(BlockPos pos) {
