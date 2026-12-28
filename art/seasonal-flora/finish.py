@@ -1,15 +1,101 @@
 """Mechanical processing only: blue key, nearest-neighbour crop, ground alignment. No painting."""
-import csv, hashlib, json
+import csv, hashlib, json, re, tempfile
 from pathlib import Path
 from PIL import Image, ImageChops
-from individual import ROOT, STAGES, original
+from individual import ROOT, STAGES
 
-with (ROOT/'species.tsv').open() as stream:
-    PLANTS = list(csv.reader(stream,delimiter='\t'))[1:]
-assert len(PLANTS)==len({p[0] for p in PLANTS})==46
+
+def read_species(path):
+    plants, seen = [], set()
+    with path.open(encoding='utf-8', newline='') as stream:
+        for line, row in enumerate(list(csv.reader(stream, delimiter='\t'))[1:], 2):
+            if len(row) != 4 or not re.fullmatch('[a-z_]+', row[0]):
+                raise ValueError(f'Malformed plant slug or columns at {path}:{line}')
+            if row[0] in seen:
+                raise ValueError(f'Duplicate plant slug {row[0]!r} at {path}:{line}')
+            seen.add(row[0]); plants.append(row)
+    if len(plants) != 46:
+        raise ValueError(f'Expected 46 unique plants in {path}, found {len(plants)}')
+    return plants
+
+
+PLANTS = read_species(ROOT/'species.tsv')
 POINT = Image.Resampling.NEAREST
 
-def digest(f): return hashlib.sha256(f.read_bytes()).hexdigest()
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def atomic_text(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, prefix='.'+path.name+'.', delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(text)
+            stream.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def asset_paths(root, name, stage):
+    return (root/'originals'/name/(stage+'.png'), root/'textures'/name/(stage+'.png'), root/'prompts'/name/(stage+'.txt'))
+
+
+def validate_identity(meta, root, name, stage):
+    src, texture, prompt = asset_paths(root, name, stage)
+    if (not isinstance(meta, dict) or meta.get('species') != name or meta.get('stage') != stage
+            or any(meta.get(field) != path.relative_to(root).as_posix()
+                   for field, path in (('original', src), ('texture', texture), ('prompt', prompt)))
+            or not all(isinstance(meta.get(key), str) and re.fullmatch('[0-9a-f]{64}', meta[key])
+                       for key in ('sha256', 'texture_sha256'))
+            or not isinstance(meta.get('native_id'), str) or Path(meta['native_id']).name != meta['native_id']
+            or not meta['native_id'].endswith('.png')
+            or meta.get('reference') != (None if stage == 'bloom' else f'originals/{name}/bloom.png')):
+        raise ValueError(f'Invalid provenance row for {name}/{stage}')
+
+
+def manifest_entries(root):
+    path = root/'processing-manifest.json'
+    if not path.exists(): return {}
+    rows = json.loads(path.read_text(encoding='utf-8'))['assets']
+    if not isinstance(rows, list): raise ValueError('Manifest assets must be a list')
+    allowed = {(p[0], stage) for p in PLANTS for stage in STAGES}
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict) or not all(isinstance(row.get(field), str) for field in ('species', 'stage')):
+            raise ValueError('Invalid manifest asset identity')
+        key = row['species'], row['stage']
+        if key not in allowed or key in result: raise ValueError(f'Unknown or duplicate manifest stage {key}')
+        validate_identity(row, root, *key)
+        result[key] = row
+    return result
+
+
+def validate_pair(meta, root, name, stage):
+    validate_identity(meta, root, name, stage)
+    src, tex, _ = asset_paths(root, name, stage)
+    if not src.is_file() or not tex.is_file() or digest(src) != meta['sha256'] or digest(tex) != meta['texture_sha256']:
+        raise ValueError(f'Missing or changed art pair {name}/{stage}')
+    with Image.open(tex) as im:
+        if im.format != 'PNG' or im.mode != 'RGBA' or im.size != (16, 16):
+            raise ValueError(f'Not a 16×16 RGBA PNG: {tex}')
+        im.load()
+    return meta
+
+
+def source_id(root, name, stage, sha, approved):
+    marker = root/'.jobs'/name/(stage+'.source')
+    if marker.is_file():
+        value = Path(marker.read_text(encoding='utf-8').strip()).name
+        if value.endswith('.png'): return value
+        raise ValueError(f'Invalid native source marker {marker}')
+    if approved is not None:
+        validate_identity(approved, root, name, stage)
+        if approved['sha256'] == sha: return approved['native_id']
+    raise ValueError(f'No matching source marker or archived provenance for {name}/{stage}')
 
 def chroma(im):
     rgba=im.convert('RGBA');r,g,b,a=rgba.split()
@@ -69,8 +155,11 @@ def sample(im,cut=False):
     out=Image.new('RGBA',(16,16));out.paste(sprite,(0,yoffset),sprite.getchannel('A'))
     return out,{'source_bounds':box,'crop_ltrb':crop,'move_y_px':yoffset,'components':components}
 
-def process(plant,stage):
-    name=plant[0];src=original(name,stage);dst=ROOT/'textures'/name/(stage+'.png');dst.parent.mkdir(exist_ok=True,parents=True)
+def process(plant, stage, *, root=ROOT, approved=None):
+    name = plant[0]
+    src, dst, prompt = asset_paths(root, name, stage)
+    sha = digest(src)
+    native_id = source_id(root, name, stage, sha, approved)
     with Image.open(src) as raw:
         im=chroma(raw);size=raw.size
         corners=[im.getpixel((x,y))[-1] for x in (0,im.width-1) for y in (0,im.height-1)]
@@ -79,14 +168,24 @@ def process(plant,stage):
     pixels=out.getchannel('A').histogram()[255]
     if not (6<=pixels<=245):raise ValueError(f'unexpected opaque pixel count: {pixels}')
     if stage!='cut' and out.getbbox()[3]!=16: raise ValueError('floating base')
-    log=ROOT/'.jobs'/name/(stage+'.source')
-    meta={'species':name,'stage':stage,'original':str(src.relative_to(ROOT)),'native_id':Path(log.read_text().strip()).name,'sha256':digest(src),'size':size,'reference':None if stage=='bloom' else f'originals/{name}/bloom.png','prompt':f'prompts/{name}/{stage}.txt','texture':str(dst.relative_to(ROOT)),'opaque_pixels':pixels,**info}
-    dest=dst.with_suffix('.tmp');out.save(dest,format='PNG');dest.replace(dst)
-    meta['texture_sha256']=digest(dst)
-    log.with_suffix('.json').write_text(json.dumps(meta,indent=2)+'\n')
+    if sha != digest(src): raise ValueError(f'Original changed while processing {src}')
+    meta={'species':name,'stage':stage,'original':src.relative_to(root).as_posix(),'native_id':native_id,'sha256':sha,'size':size,'reference':None if stage=='bloom' else f'originals/{name}/bloom.png','prompt':prompt.relative_to(root).as_posix(),'texture':dst.relative_to(root).as_posix(),'opaque_pixels':pixels,**info}
+    dst.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.NamedTemporaryFile(dir=dst.parent, prefix='.'+dst.name+'.', delete=False) as stream:
+        dest = Path(stream.name)
+        try:
+            out.save(stream, format='PNG')
+            stream.close()
+            meta['texture_sha256'] = digest(dest)
+            dest.replace(dst)
+        finally:
+            dest.unlink(missing_ok=True)
+    atomic_text(root/'.jobs'/name/(stage+'.json'), json.dumps(meta,indent=2)+'\n')
     return meta
 
 if __name__ == '__main__':
+    baseline = manifest_entries(ROOT)
     for plant in PLANTS:
         for stage in STAGES:
-            if original(plant[0],stage).is_file():process(plant,stage)
+            if asset_paths(ROOT,plant[0],stage)[0].is_file():
+                process(plant,stage,approved=baseline.get((plant[0],stage)))

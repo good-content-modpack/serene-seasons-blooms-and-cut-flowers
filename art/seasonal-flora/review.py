@@ -1,13 +1,11 @@
 """Review-only layout of previously finished 16 px PNGs. Never used as generation input."""
 from pathlib import Path
-import json, zipfile, hashlib, os
+import json, zipfile, hashlib, os, tempfile, zlib
 from PIL import Image, ImageDraw, ImageFont
-from finish import PLANTS, POINT, ROOT, STAGES
+from finish import PLANTS, POINT, ROOT, STAGES, atomic_text, digest, manifest_entries, validate_pair
 
-os.chdir(ROOT)
-REVIEW=ROOT/'review';REVIEW.mkdir(exist_ok=True)
-meta=json.loads(Path('processing-manifest.json').read_text())['assets']
-assets={(a['species'],a['stage']):a for a in meta}
+REVIEW=ROOT/'review'
+assets={}
 labels=['Dormant','Leafy','Budding','Full bloom','Fading','Cut flower']
 groups={'wildflower':'Wildflowers','shrub':'Flowering shrubs','tall':'Tall flowers','ground':'Ground covers','aquatic':'Aquatic flowers'}
 fonts=Path('/usr/share/fonts/truetype/liberation')
@@ -26,18 +24,26 @@ def heading_area(width,height,section,right):
 def put(board,d,key,x,y,size):
     if key not in assets:
         d.text((x+size//2,y+size//2),'·',anchor='mm',font=heading,fill='#506766');return
-    im=Image.open(assets[key]['texture']);im.load()
-    assert im.size==(16,16) and im.mode=='RGBA'
-    big=im.resize((size,size),POINT);board.paste(big,(x,y),big)
+    with Image.open(ROOT/assets[key]['texture']) as im:
+        im.load()
+        if im.format != 'PNG' or im.size != (16,16) or im.mode != 'RGBA':
+            raise ValueError(f'Invalid review texture for {key}')
+        big=im.resize((size,size),POINT);board.paste(big,(x,y),big)
 
 def save(board,path):
     tmp=path.with_suffix('.part-'+str(os.getpid()));board.save(tmp,format='PNG');tmp.replace(path)
 
 def stage_sheet(rows,section,number):
-    total=len(rows)*6;count=sum((p[0],s) in assets for p in rows for s in STAGES)
-    if not count:return
     dest=REVIEW/(f'{number:02d}-'+rows[0][1]+'.png')
-    if dest.exists() and Path(__file__).stat().st_mtime_ns<dest.stat().st_mtime_ns and all((p[0],s) not in assets or Path(assets[p[0],s]['texture']).stat().st_mtime_ns<dest.stat().st_mtime_ns for p in rows for s in STAGES):return dest
+    stamp = ROOT/'.jobs/review'/(dest.stem+'.sha256')
+    present = [(p[0], s, assets[p[0],s]['texture_sha256']) for p in rows for s in STAGES if (p[0],s) in assets]
+    total, count = len(rows)*len(STAGES), len(present)
+    if not count:
+        dest.unlink(missing_ok=True)
+        stamp.unlink(missing_ok=True)
+        return None
+    key = hashlib.sha256(json.dumps([digest(Path(__file__)), rows, section, number, present]).encode()).hexdigest()
+    if dest.is_file() and stamp.is_file() and stamp.read_text() == f'{key} {digest(dest)}\n': return dest
     board,d=heading_area(1760,260+len(rows)*236,section,f'PLATE {number:02d}   /   {count:02d} OF {total} SPRITES')
     d.text((46,166),'Species',font=heading,fill=muted)
     for k,l in enumerate(labels):d.text((415+k*236,180),l,font=heading,anchor='mm',fill=accent if k==3 else ivory)
@@ -51,7 +57,9 @@ def stage_sheet(rows,section,number):
             x=302+k*236;d.rounded_rectangle((x,y,x+226,y+226),radius=10,fill=cell if k==3 else green)
             put(board,d,(slug,s),x+17,y+17,192)
     d.text((46,board.height-33),'16 × 16 px   /   12× nearest neighbour   /   Original art study, not installed',font=tiny,fill=muted)
-    save(board,dest);return dest
+    save(board,dest)
+    atomic_text(stamp, f'{key} {digest(dest)}\n')
+    return dest
 
 def overview():
     board,d=heading_area(1888,1258,'The flowering collection',f'{sum(s=="bloom" for _,s in assets):02d} OF 46 MASTERS')
@@ -63,24 +71,70 @@ def overview():
         d.text((x+107,y+150),text,anchor='mm',font=label,fill=ivory if (slug,'bloom') in assets else '#68807b')
     save(board,REVIEW/'00-bloom-index.png')
 
-n=0
-for g,label in groups.items():
-    members=[p for p in PLANTS if p[1]==g];step=3 if g=='ground' else 4
-    for i in range(0,len(members),step):
-        n+=1;stage_sheet(members[i:i+step],label,n)
-overview()
+def validated_assets(root, entries, complete):
+    for key, row in entries.items(): validate_pair(row, root, *key)
+    if complete:
+        for checksum in ('sha256', 'texture_sha256'):
+            if len({row[checksum] for row in entries.values()}) != len(entries):
+                raise ValueError(f'Duplicate complete bundle inputs for {checksum}')
 
-def archive(path,files,stored=False):
-    tmp=path.with_suffix('.tmp')
-    with zipfile.ZipFile(tmp,'w',zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED) as z:
-        for f in files:z.write(f,f.relative_to(ROOT))
-    tmp.replace(path)
 
-if len(assets)==276 and not Path('flora-originals.zip').exists():
-    assert len({a['sha256'] for a in meta})==276
-    assert len({a['texture_sha256'] for a in meta})==276
-    for a in meta:
-        for k,h in [('original','sha256'),('texture','texture_sha256')]: assert hashlib.sha256(Path(a[k]).read_bytes()).hexdigest()==a[h]
-    shared=[ROOT/f for f in ('species.tsv','processing-manifest.json','stages.json','README.md','finish.py','individual.py','review.py') if (ROOT/f).is_file()]+[ROOT/a['prompt'] for a in meta]
-    archive(ROOT/'flora-16px.zip',shared+[ROOT/a['texture'] for a in meta]+sorted(REVIEW.glob('*.png')))
-    archive(ROOT/'flora-originals.zip',shared+[ROOT/a['original'] for a in meta],stored=True)
+def archive_matches(path, expected):
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            if len(names) != len(expected) or set(names) != expected.keys(): return False
+            for name, checksum in expected.items():
+                with archive.open(name) as stream:
+                    if hashlib.file_digest(stream, 'sha256').hexdigest() != checksum: return False
+        return True
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
+        return False
+
+
+def ensure_bundle_pair(root, bundles):
+    plans = []
+    for basename, files, stored in bundles:
+        expected = {path.relative_to(root).as_posix(): digest(path) for path in files}
+        if len(expected) != len(files): raise ValueError(f'Duplicate members for {basename}')
+        plans.append((root/basename, expected, stored))
+    if all(archive_matches(path, expected) for path,expected,_ in plans): return False
+    pending = []
+    try:
+        for path, expected, stored in plans:
+            with tempfile.NamedTemporaryFile(dir=root, prefix='.'+path.name+'.', delete=False) as stream:
+                temp = Path(stream.name)
+            pending.append((temp,path))
+            with zipfile.ZipFile(temp,'w',zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED) as archive:
+                for name in expected: archive.write(root/name,name)
+            if not archive_matches(temp, expected): raise ValueError(f'Inputs changed while writing {path}')
+        for temp,path in pending: temp.replace(path)
+    finally:
+        for temp,_ in pending: temp.unlink(missing_ok=True)
+    return True
+
+
+def main():
+    global assets
+    assets = manifest_entries(ROOT)
+    complete = len(assets) == len(PLANTS)*len(STAGES)
+    validated_assets(ROOT, assets, complete)
+    REVIEW.mkdir(exist_ok=True)
+    n = 0
+    for g,label in groups.items():
+        members=[p for p in PLANTS if p[1]==g];step=3 if g=='ground' else 4
+        for i in range(0,len(members),step):
+            n += 1; stage_sheet(members[i:i+step],label,n)
+    overview()
+    if not complete: return
+    meta = list(assets.values())
+    shared = [ROOT/f for f in ('species.tsv','processing-manifest.json','stages.json','README.md','finish.py','individual.py','review.py') if (ROOT/f).is_file()]
+    shared += [ROOT/a['prompt'] for a in meta]
+    ensure_bundle_pair(ROOT, [
+        ('flora-16px.zip',shared+[ROOT/a['texture'] for a in meta]+sorted(REVIEW.glob('*.png')),False),
+        ('flora-originals.zip',shared+[ROOT/a['original'] for a in meta],True),
+    ])
+
+
+if __name__ == '__main__':
+    main()

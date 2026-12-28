@@ -33,14 +33,24 @@ def rows(path):
             yield row
 
 
+def species_groups(path):
+    art = {}
+    for row in rows(path):
+        name = row['slug']
+        if name in art:
+            raise ValueError(f'Duplicate art catalogue slug {name!r} in {path}')
+        art[name] = row['group']
+    return art
+
+
 def generate():
+    art = species_groups(ART / 'species.tsv')
     if OUT.exists():
         shutil.rmtree(OUT)
     assets, data = f'assets/{MOD}', f'data/{MOD}'
     for zone, ids in HABITATS.items():
         values = [{'id': b, 'required': False} if ':' in b else 'minecraft:' + b for b in ids.split()]
         write(f'{data}/tags/worldgen/biome/{zone}', {'values': values})
-    art = {r['slug']: r['group'] for r in rows(ART / 'species.tsv')}
     lang, profiles = {}, {}
     for row in rows('flora.tsv'):
         name, habitat = row['slug'], row['habitat']

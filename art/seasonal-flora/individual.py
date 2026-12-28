@@ -1,11 +1,16 @@
 """Standalone native-Codex art jobs. One tool call, one image. No generated art via code."""
-import json, os, re, shutil, signal, subprocess, threading, time
+import json, os, re, shutil, signal, subprocess, tempfile, threading, time, uuid
 from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
 STAGES = json.loads((ROOT/'stages.json').read_text())
 STOP = threading.Event()
+
+
+class RecoveryBlocked(RuntimeError):
+    """An old log without an attributable output, not a new model failure."""
+
 
 def original(name, stage):
     return ROOT/'originals'/name/(stage+'.png')
@@ -43,46 +48,122 @@ def prompt_for(plant, stage):
         return f'Use the supplied {title} full-bloom PNG as the exact species reference for a NEW matching single cut-flower item sprite. Preserve the original petal silhouette, center, palette and chunky pixel scale. {instruction} {style}\n'
     return f'Edit the supplied full-bloom {title} sprite into ONE alternate seasonal version. The input image is the master: keep the exact pixel-art style, plant identity, camera, canvas, foliage arrangement, thickness and positions of stems wherever possible. Keep root and ground anchor at exactly the same bottom center coordinates and same scale. Do NOT enlarge to fill vacated space. ONLY make these changes: {instruction} {style}\n'
 
-def save_native(log, out):
+def native_image_roots():
+    configured = os.environ.get('CODEX_HOME')
+    homes = (Path(configured).expanduser(),) if configured else (Path.home()/'.codex', Path.home()/'.codex-local')
+    return tuple(dict.fromkeys(home.resolve()/'generated_images' for home in homes))
+
+
+def native_paths(text):
+    roots = native_image_roots()
+    session_name = r'[a-zA-Z0-9_-]+'
+    file_name = r'[a-zA-Z0-9_-]+\.png'
+    separator = re.escape(os.sep)
+
+    def owned(path, root):
+        # The log can suggest a name, but cannot authorize following a link or reading outside the native root.
+        try:
+            relative = path.relative_to(root)
+            return len(relative.parts) == 2 and path.resolve(strict=True) == path and path.is_file()
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    direct = {path for root in roots for raw in re.findall(
+        r'(?<![\w./\\-])' + re.escape(str(root)) + separator + session_name + separator + file_name
+        + r'(?![\w./\\-])', text)
+        if owned(path := Path(raw), root)}
+    if direct:
+        return direct
+    session = re.search(r'^session id: ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$', text, re.M)
+    if not session:
+        return set()
+    return {path for root in roots for path in (root/session.group(1)).glob('*.png')
+            if re.fullmatch(file_name, path.name) and owned(path, root)}
+
+
+def save_native(log, out, *, current_attempt=False):
     text = log.read_text(errors='replace')
-    matches = set(re.findall(r'/home/dev/\.codex(?:-local)?/generated_images/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.png', text))
-    matches = [Path(p) for p in matches if Path(p).is_file()]
-    if not matches:
-        sid = re.search(r'^session id: ([a-f0-9-]{36})$',text,re.M)
-        if sid:
-            matches = list((Path.home()/'.codex-local/generated_images'/sid.group(1)).glob('exec-*.png'))
-            if len(matches)==1: print('Confirm visual details for',out.name,sid.group(1),flush=True)
+    matches = native_paths(text)
     if len(matches) != 1:
-        if re.search('rate limit|usage limit|quota|please try again in|limit reached|not logged in|failed to refresh token|out of credits', text, re.I): STOP.set()
-        raise RuntimeError(f'{len(matches)} native paths, check {log.relative_to(ROOT)}')
-    source = matches[0]
+        if current_attempt and re.search('rate limit|usage limit|quota|please try again in|limit reached|not logged in|failed to refresh token|out of credits', text, re.I):
+            STOP.set()
+        failure = RuntimeError if current_attempt else RecoveryBlocked
+        raise failure(f'{len(matches)} native paths, check {log}')
+    source = next(iter(matches))
     with Image.open(source) as im:
         if im.format != 'PNG' or min(im.size)<256: raise ValueError('Not an original PNG')
         im.verify()
     out.parent.mkdir(parents=True,exist_ok=True)
     tmp = out.with_suffix('.part')
-    shutil.copyfile(source,tmp);tmp.replace(out)
-    log.with_suffix('.source').write_text(str(source)+'\n')
+    marker = log.with_suffix('.source')
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=marker.parent, prefix='.source-', delete=False) as stream:
+        marker_temp = Path(stream.name)
+        try:
+            shutil.copyfile(source, tmp)
+            stream.write(str(source)+'\n')
+            stream.close()
+            marker_temp.replace(marker)
+            tmp.replace(out)
+        finally:
+            marker_temp.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
+
+
+def wait_native(process):
+    try:
+        process.wait(timeout=420)
+    except subprocess.TimeoutExpired:
+        def signal_group(sig):
+            try: os.killpg(process.pid, sig)
+            except ProcessLookupError: pass
+        signal_group(signal.SIGTERM)
+        deadline = time.monotonic() + 30
+        try:
+            # Observe exit without reaping the leader: its PID pins our session's group
+            # identity while we finish descendants that might have ignored TERM.
+            while time.monotonic() < deadline:
+                if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                    break
+                time.sleep(.1)
+        except ChildProcessError:
+            pass  # An already reaped child no longer proves process-group ownership.
+        else:
+            signal_group(signal.SIGKILL)
+        process.wait()
+        raise
 
 def generate(plant, stage):
     name=plant[0];out=original(name,stage)
-    if out.exists(): return out
+    if out.is_file(): return out
+    if out.exists(): raise ValueError(f'Original output is not a file: {out}')
     if STOP.is_set() or (ROOT/'.pause').exists(): raise RuntimeError('paused')
+    master = original(name, 'bloom') if stage != 'bloom' else None
+    if master is not None and not master.is_file(): raise ValueError(f'Missing full-bloom reference file: {master}')
     prompt=ROOT/'prompts'/name/(stage+'.txt');prompt.parent.mkdir(parents=True,exist_ok=True)
     log=ROOT/'.jobs'/name/(stage+'.log');log.parent.mkdir(parents=True,exist_ok=True)
+    current_attempt = False
     if not log.exists():
         p=prompt_for(plant,stage);prompt.write_text(p)
         cmd=['codex','exec','--skip-git-repo-check','--ephemeral','-s','read-only']
-        if stage!='bloom':
-            master=original(name,'bloom');assert master.is_file()
+        if master is not None:
             cmd+=['--image',str(master)]
         request='Use the built-in native image_gen tool exactly once to produce ONE original PNG'+(' using the attached image as the reference input' if stage!='bloom' else '')+'. No shell, scripts, other tools, or paid API fallback. If the PNG exists return ONLY its absolute path even if an edit looks imperfect; the user will review it. If no file was generated report the specific error. Exact prompt:\n'+p
         print(time.strftime('%T'), 'start', name, stage, flush=True)
+        launch_failure = None
         with log.open('x') as stream:
-            process=subprocess.Popen(cmd+['--',request],stdout=stream,stderr=stream,cwd=ROOT,stdin=subprocess.DEVNULL,start_new_session=True)
-            try: process.wait(timeout=420)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid,signal.SIGTERM);process.wait(timeout=30);raise
-    save_native(log,out)
+            try:
+                process = subprocess.Popen(cmd+['--',request], stdout=stream, stderr=stream, cwd=ROOT,
+                                           stdin=subprocess.DEVNULL, start_new_session=True)
+            except OSError as failure:
+                # Popen did not launch an executable. Preserve this receipt but permit a later retry.
+                stream.write(f'Native tool did not start: {failure}\n')
+                launch_failure = failure
+            else:
+                current_attempt = True
+                wait_native(process)
+        if launch_failure is not None:
+            log.replace(log.with_suffix(f'.launch-failed-{uuid.uuid4()}.log'))
+            raise launch_failure
+    save_native(log,out,current_attempt=current_attempt)
     print(time.strftime('%T'), 'saved', name, stage,flush=True)
     return out
