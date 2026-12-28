@@ -12,5 +12,7 @@ __pycache__/
 # Locally assembled bundles duplicate the tracked art
 *.zip
 .gradle/
+# Generated and independently SHA-256 checked by gradle/bootstrap-wrapper.py.
+/gradle/wrapper/gradle-wrapper.jar
 build/
 run/
